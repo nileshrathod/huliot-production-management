@@ -49,21 +49,26 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install dependencies
-        run: npm install
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies (locked via bun.lock)
+        run: bun install --frozen-lockfile
 
       - name: Run RBAC and security invariant tests
-        run: npm test
+        run: bun run test
 
       - name: TypeScript type check
-        run: npm run lint
+        run: bun run lint
 
       - name: Build static production bundle
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH }}
-        run: npm run build
+        run: bun run build
 
       - name: Prepare GitHub Pages static files
         run: |
