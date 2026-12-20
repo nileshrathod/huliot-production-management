@@ -5,7 +5,10 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
-  const basePath = process.env.VITE_BASE_PATH || '/';
+  const rawBasePath = (process.env.VITE_BASE_PATH ?? '').trim();
+  const basePath = rawBasePath
+    ? `${rawBasePath.startsWith('/') ? rawBasePath : `/${rawBasePath}`}`
+    : '/';
   return {
     base: basePath.endsWith('/') ? basePath : `${basePath}/`,
     plugins: [

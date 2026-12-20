@@ -1,16 +1,21 @@
 # ============================================================================
 # Huliot Production Management — Controlled GitHub Pages Deployment Workflow
 #
-# NOTE: Configured with `workflow_dispatch` (manual trigger only) for Phase 1
-# so nothing is ever published automatically until you approve release.
+# Primary Production / Review Custom Domain: https://huliot.krusone.com/
+#
+# NOTE: Configured with `workflow_dispatch` (manual trigger only) so nothing
+# is ever published automatically until you approve release.
 # Before running:
-#   1. Create a GitHub Environment (e.g. `review` or `production`).
+#   1. Create a GitHub Environment (`review` or `production`).
 #   2. Add Environment Variables:
 #        - VITE_SUPABASE_URL
 #        - VITE_SUPABASE_ANON_KEY
-#        - VITE_BASE_PATH  (e.g. "/<repo-name>/" on github.io, or "/" on custom domain)
-#   3. NEVER add SUPABASE_SERVICE_ROLE_KEY or database passwords to GitHub Actions
-#      for frontend builds.
+#      (Optional: VITE_BASE_PATH="/" — the workflow automatically resolves the
+#       exact live base path from GitHub Pages via `configure-pages`, which
+#       resolves to "/" when the custom domain https://huliot.krusone.com/ is
+#       active, preventing stale "/huliot-production-management/" asset paths.)
+#   3. NEVER add SUPABASE_SERVICE_ROLE_KEY or database passwords to GitHub
+#      Actions for frontend builds.
 # ============================================================================
 
 name: Build and Deploy to GitHub Pages
@@ -54,6 +59,10 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Configure GitHub Pages and resolve live base path
+        id: pages
+        uses: actions/configure-pages@v5
+
       - name: Install dependencies (locked via bun.lock)
         run: bun install --frozen-lockfile
 
@@ -63,11 +72,23 @@ jobs:
       - name: TypeScript type check
         run: bun run lint
 
+      - name: Verify required public Supabase environment variables
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "ERROR: VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY must be set in GitHub Environment '${{ inputs.environment }}'."
+            exit 1
+          fi
+          echo "Resolved GitHub Pages origin: ${{ steps.pages.outputs.origin }}"
+          echo "Resolved GitHub Pages base_path: '${{ steps.pages.outputs.base_path }}' (Vite base: '${{ steps.pages.outputs.base_path || '/' }}')"
+
       - name: Build static production bundle
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
-          VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH }}
+          VITE_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
         run: bun run build
 
       - name: Prepare GitHub Pages static files
@@ -75,11 +96,35 @@ jobs:
           touch dist/.nojekyll
           cp dist/index.html dist/404.html
 
+      - name: Verify dist/index.html asset paths match resolved base path
+        env:
+          EXPECTED_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const raw = (process.env.EXPECTED_BASE_PATH || "/").trim();
+            const base = (raw.startsWith("/") ? raw : "/" + raw).replace(/\/?$/, "/");
+            const html = fs.readFileSync("dist/index.html", "utf8");
+            const expectedPrefix = `${base}assets/`;
+            if (!html.includes(`src="${expectedPrefix}`)) {
+              console.error(`ERROR: dist/index.html JS asset does not start with ${expectedPrefix}`);
+              console.error(html);
+              process.exit(1);
+            }
+            if (!html.includes(`href="${expectedPrefix}`)) {
+              console.error(`ERROR: dist/index.html CSS/icon asset does not start with ${expectedPrefix}`);
+              console.error(html);
+              process.exit(1);
+            }
+            if (base === "/" && html.includes("/huliot-production-management/")) {
+              console.error("ERROR: dist/index.html still contains /huliot-production-management/ for root custom domain build!");
+              process.exit(1);
+            }
+            console.log(`Verified dist/index.html assets resolve cleanly under base "${base}".`);
+          '
+
       - name: Verify no sensitive scans or secrets in dist
         run: node scripts/verify-dist-hygiene.mjs dist
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
