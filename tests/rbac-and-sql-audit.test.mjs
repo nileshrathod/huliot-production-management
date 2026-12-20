@@ -294,4 +294,51 @@ describe('SQL Migrations & Bootstrap Static Security Invariants', () => {
     assert.match(fnCode, /Roll back profile row to previous state/);
     assert.match(fnCode, /production_record_documents/);
   });
+
+  it('dist hygiene scanner allows Supabase SDK prefix checks & sb_publishable_* while catching real secrets', async () => {
+    const { scanTextForSecrets } = await import('../scripts/verify-dist-hygiene.mjs');
+
+    // Legitimate Supabase SDK code & publishable key must NOT trigger false positives
+    const safeSdkBundle = `
+      const k = "sb_publishable_AbCdEfGh1234567890_XyZ";
+      const isSecret = (e) => e.startsWith("sb_publishable_") || e.startsWith("sb_secret_");
+      if (key.startsWith('sb_secret_')) return true;
+    `;
+    assert.deepEqual(scanTextForSecrets(safeSdkBundle, 'safe.js'), []);
+
+    // Real sb_secret_<token> MUST be caught
+    assert.ok(
+      scanTextForSecrets('const s = "sb_secret_1234567890abcdef";', 'leak.js').length > 0,
+      'Must catch real sb_secret_<token> key'
+    );
+
+    // Privileged service_role JWT MUST be caught
+    const hdr = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const srvPayload = Buffer.from(JSON.stringify({ role: 'service_role', iss: 'supabase' })).toString('base64url');
+    const anonPayload = Buffer.from(JSON.stringify({ role: 'anon', iss: 'supabase' })).toString('base64url');
+    const sig = 'fakeSignatureToken12345';
+    assert.ok(
+      scanTextForSecrets(`const tok = "${hdr}.${srvPayload}.${sig}";`, 'jwt.js').length > 0,
+      'Must catch service_role JWT'
+    );
+    assert.deepEqual(
+      scanTextForSecrets(`const tok = "${hdr}.${anonPayload}.${sig}";`, 'anon-jwt.js'),
+      [],
+      'Must allow public anon JWT'
+    );
+
+    // PostgreSQL URI with password, PEM private key, and legacy demo password MUST be caught
+    assert.ok(
+      scanTextForSecrets('postgresql://postgres:Sup3rSecret@db.example.supabase.co:5432/postgres', 'db.js').length > 0,
+      'Must catch PostgreSQL URI with embedded password'
+    );
+    assert.ok(
+      scanTextForSecrets('-----BEGIN PRIVATE KEY-----', 'pem.js').length > 0,
+      'Must catch PEM private key'
+    );
+    assert.ok(
+      scanTextForSecrets('const pw = "huliot123";', 'demo.js').length > 0,
+      'Must catch legacy demo password'
+    );
+  });
 });

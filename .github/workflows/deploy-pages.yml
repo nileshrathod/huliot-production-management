@@ -76,15 +76,7 @@ jobs:
           cp dist/index.html dist/404.html
 
       - name: Verify no sensitive scans or secrets in dist
-        run: |
-          if [ -d "dist/assets/aistudio" ]; then
-            echo "ERROR: Sensitive scan directory found in dist!"
-            exit 1
-          fi
-          if grep -rnE "sb_secret_|c2VydmljZV9yb2xl|huliot123" dist/; then
-            echo "ERROR: Forbidden secret key or demo credential found in dist!"
-            exit 1
-          fi
+        run: node scripts/verify-dist-hygiene.mjs dist
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
