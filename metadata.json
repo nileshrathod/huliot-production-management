@@ -1,0 +1,6 @@
+{
+  "name": "Huliot Production Management",
+  "description": "Digital production parameter management application for Huliot Pipes And Fittings Pvt. Ltd. — Savli GIDC, Vadodara, Gujarat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

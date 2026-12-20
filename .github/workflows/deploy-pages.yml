@@ -1,0 +1,101 @@
+# ============================================================================
+# Huliot Production Management — Controlled GitHub Pages Deployment Workflow
+#
+# NOTE: Configured with `workflow_dispatch` (manual trigger only) for Phase 1
+# so nothing is ever published automatically until you approve release.
+# Before running:
+#   1. Create a GitHub Environment (e.g. `review` or `production`).
+#   2. Add Environment Variables:
+#        - VITE_SUPABASE_URL
+#        - VITE_SUPABASE_ANON_KEY
+#        - VITE_BASE_PATH  (e.g. "/<repo-name>/" on github.io, or "/" on custom domain)
+#   3. NEVER add SUPABASE_SERVICE_ROLE_KEY or database passwords to GitHub Actions
+#      for frontend builds.
+# ============================================================================
+
+name: Build and Deploy to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target GitHub Environment (review or production)'
+        required: true
+        default: 'review'
+        type: choice
+        options:
+          - review
+          - production
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run RBAC and security invariant tests
+        run: npm test
+
+      - name: TypeScript type check
+        run: npm run lint
+
+      - name: Build static production bundle
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH }}
+        run: npm run build
+
+      - name: Prepare GitHub Pages static files
+        run: |
+          touch dist/.nojekyll
+          cp dist/index.html dist/404.html
+
+      - name: Verify no sensitive scans or secrets in dist
+        run: |
+          if [ -d "dist/assets/aistudio" ]; then
+            echo "ERROR: Sensitive scan directory found in dist!"
+            exit 1
+          fi
+          if grep -rnE "sb_secret_|c2VydmljZV9yb2xl|huliot123" dist/; then
+            echo "ERROR: Forbidden secret key or demo credential found in dist!"
+            exit 1
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
